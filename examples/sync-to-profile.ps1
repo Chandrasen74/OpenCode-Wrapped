@@ -5,7 +5,8 @@
 Copies an OpenCode Wrapped JPG into a GitHub profile repository and publishes it.
 
 .DESCRIPTION
-The script validates the clone's origin remote, copies only the generated JPG,
+The script validates the clone's origin remote, requires a clean working tree,
+updates the current branch with a rebase pull, copies only the generated JPG,
 stages only assets/opencode-wrapped.jpg, commits with your existing Git identity,
 and pushes the current branch. It never force-pushes and never stores credentials.
 
@@ -115,6 +116,26 @@ if ($identityEmailResult.ExitCode -ne 0 -or [string]::IsNullOrWhiteSpace($identi
     throw "Set your own Git user.email in this repository or your global Git config before running."
 }
 
+$branchResult = Invoke-Git -GitArguments @("-C", $resolvedProfilePath, "rev-parse", "--abbrev-ref", "HEAD") -AllowFailure
+if ($branchResult.ExitCode -ne 0) {
+    throw "Could not determine the current branch in the profile clone."
+}
+$currentBranch = $branchResult.Output.Trim()
+if ([string]::IsNullOrWhiteSpace($currentBranch) -or $currentBranch -eq "HEAD") {
+    throw "The profile clone must be on a named branch before publishing."
+}
+
+$statusResult = Invoke-Git -GitArguments @("-C", $resolvedProfilePath, "status", "--porcelain") -AllowFailure
+if ($statusResult.ExitCode -ne 0) {
+    throw "Could not determine whether the profile clone has uncommitted changes."
+}
+if (-not [string]::IsNullOrWhiteSpace($statusResult.Output)) {
+    throw "The profile clone has uncommitted changes. Commit, stash, or discard them before running this script."
+}
+
+Write-Host "Updating the profile clone from origin/$currentBranch..."
+Invoke-Git -GitArguments @("-C", $resolvedProfilePath, "pull", "--rebase", "origin", $currentBranch) | Out-Null
+
 $generatorRoot = Split-Path -Parent $PSScriptRoot
 $generatorPath = Join-Path $generatorRoot "refresh_wrapped.py"
 $generatedJpgPath = Join-Path $generatorRoot "opencode-wrapped.jpg"
@@ -137,7 +158,7 @@ if ($Generate) {
     Write-Host "Generating a fresh OpenCode Wrapped card..."
     Push-Location $generatorRoot
     try {
-        & $pythonCommand.Source $generatorPath "--name" $effectiveCardName
+        & $pythonCommand.Source $generatorPath "--name" $effectiveCardName "--non-interactive"
         if ($LASTEXITCODE -ne 0) {
             throw "refresh_wrapped.py failed with exit code $LASTEXITCODE."
         }

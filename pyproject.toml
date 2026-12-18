@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "opencode-wrapped"
+dynamic = ["version"]
+description = "Generate a local, shareable OpenCode Wrapped card"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [
+  { name = "Chandrasen74" },
+]
+keywords = ["opencode", "wrapped", "sqlite", "svg"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Environment :: Console",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Utilities",
+]
+dependencies = []
+
+[project.scripts]
+opencode-wrapped = "opencode_wrapped:cli"
+
+[tool.setuptools]
+packages = ["opencode_wrapped"]
+py-modules = ["refresh_wrapped"]
+
+[tool.setuptools.dynamic]
+version = { attr = "opencode_wrapped.__version__" }
