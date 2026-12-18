@@ -1,0 +1,206 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="560" height="680" viewBox="0 0 560 680" role="img" aria-labelledby="title desc">
+  <title id="title">OpenCode Wrapped example card</title>
+  <desc id="desc">A fictional dark OpenCode Wrapped card for Ada Lovelace with 42.8 million tokens, an activity heatmap, and three summary metrics.</desc>
+  <defs>
+    <radialGradient id="topGlow" cx="100%" cy="0%" r="55%">
+      <stop offset="0%" stop-color="#8fd147" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#8fd147" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="bottomGlow" cx="0%" cy="100%" r="55%">
+      <stop offset="0%" stop-color="#8fd147" stop-opacity="0.07"/>
+      <stop offset="100%" stop-color="#8fd147" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="grid" width="9" height="9" patternUnits="userSpaceOnUse" patternTransform="translate(45 338)">
+      <rect width="7" height="7" rx="2" fill="#1c201b"/>
+    </pattern>
+    <filter id="dotGlow" x="-200%" y="-200%" width="400%" height="400%">
+      <feGaussianBlur stdDeviation="2.4" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <rect width="560" height="680" fill="#0c0d0c"/>
+  <rect width="560" height="680" fill="url(#topGlow)"/>
+  <rect width="560" height="680" fill="url(#bottomGlow)"/>
+  <line x1="0" y1="0.5" x2="560" y2="0.5" stroke="#e8e9e8" stroke-opacity="0.12"/>
+
+  <g font-family="Segoe UI, Arial, sans-serif">
+    <circle cx="47" cy="50" r="2.5" fill="#8fd147" filter="url(#dotGlow)"/>
+    <text x="58" y="54" fill="#7d827d" font-size="10.5" font-weight="500" letter-spacing="1.7">OPENCODE WRAPPED · 2026</text>
+
+    <text x="44" y="101" fill="#e6e8e4" font-size="31" font-weight="500" letter-spacing="-0.8">Ada Lovelace's</text>
+    <text x="44" y="134" fill="#e6e8e4" font-size="31" font-weight="500" letter-spacing="-0.8">year in OpenCode</text>
+
+    <text x="38" y="238" fill="#f0f2ee" font-size="122" font-weight="300" letter-spacing="-6.7">42.8M</text>
+    <text x="44" y="273" fill="#b9beb9" font-size="34" font-weight="400">tokens</text>
+
+    <text x="44" y="313" fill="#767b76" font-size="10" font-weight="500" letter-spacing="1.4">ACTIVITY</text>
+    <text x="303" y="313" fill="#626761" font-size="9.5">Jan 4 - Dec 28, 2026</text>
+    <text x="516" y="313" fill="#8a8f8c" font-size="9.5" text-anchor="end">92 ACTIVE DAYS</text>
+
+    <g fill="#646964" font-size="8" font-weight="500">
+      <text x="45" y="332">Jan</text>
+      <text x="112" y="332">Mar</text>
+      <text x="188" y="332">May</text>
+      <text x="255" y="332">Jul</text>
+      <text x="331" y="332">Sep</text>
+      <text x="399" y="332">Nov</text>
+    </g>
+
+    <rect x="45" y="338" width="468" height="63" fill="url(#grid)"/>
+    <g fill="#354d2d">
+      <rect x="45" y="338" width="7" height="7" rx="2"/>
+      <rect x="63" y="338" width="7" height="7" rx="2"/>
+      <rect x="90" y="338" width="7" height="7" rx="2"/>
+      <rect x="108" y="338" width="7" height="7" rx="2"/>
+      <rect x="144" y="338" width="7" height="7" rx="2"/>
+      <rect x="171" y="338" width="7" height="7" rx="2"/>
+      <rect x="207" y="338" width="7" height="7" rx="2"/>
+      <rect x="252" y="338" width="7" height="7" rx="2"/>
+      <rect x="279" y="338" width="7" height="7" rx="2"/>
+      <rect x="315" y="338" width="7" height="7" rx="2"/>
+      <rect x="369" y="338" width="7" height="7" rx="2"/>
+      <rect x="414" y="338" width="7" height="7" rx="2"/>
+      <rect x="450" y="338" width="7" height="7" rx="2"/>
+      <rect x="486" y="338" width="7" height="7" rx="2"/>
+      <rect x="54" y="347" width="7" height="7" rx="2"/>
+      <rect x="99" y="347" width="7" height="7" rx="2"/>
+      <rect x="153" y="347" width="7" height="7" rx="2"/>
+      <rect x="225" y="347" width="7" height="7" rx="2"/>
+      <rect x="288" y="347" width="7" height="7" rx="2"/>
+      <rect x="333" y="347" width="7" height="7" rx="2"/>
+      <rect x="405" y="347" width="7" height="7" rx="2"/>
+      <rect x="468" y="347" width="7" height="7" rx="2"/>
+      <rect x="504" y="347" width="7" height="7" rx="2"/>
+    </g>
+    <g fill="#527a3a">
+      <rect x="81" y="338" width="7" height="7" rx="2"/>
+      <rect x="126" y="338" width="7" height="7" rx="2"/>
+      <rect x="198" y="338" width="7" height="7" rx="2"/>
+      <rect x="234" y="338" width="7" height="7" rx="2"/>
+      <rect x="306" y="338" width="7" height="7" rx="2"/>
+      <rect x="387" y="338" width="7" height="7" rx="2"/>
+      <rect x="432" y="338" width="7" height="7" rx="2"/>
+      <rect x="495" y="338" width="7" height="7" rx="2"/>
+      <rect x="72" y="347" width="7" height="7" rx="2"/>
+      <rect x="135" y="347" width="7" height="7" rx="2"/>
+      <rect x="180" y="347" width="7" height="7" rx="2"/>
+      <rect x="243" y="347" width="7" height="7" rx="2"/>
+      <rect x="270" y="347" width="7" height="7" rx="2"/>
+      <rect x="324" y="347" width="7" height="7" rx="2"/>
+      <rect x="378" y="347" width="7" height="7" rx="2"/>
+      <rect x="441" y="347" width="7" height="7" rx="2"/>
+      <rect x="477" y="347" width="7" height="7" rx="2"/>
+      <rect x="45" y="356" width="7" height="7" rx="2"/>
+      <rect x="117" y="356" width="7" height="7" rx="2"/>
+      <rect x="162" y="356" width="7" height="7" rx="2"/>
+      <rect x="216" y="356" width="7" height="7" rx="2"/>
+      <rect x="297" y="356" width="7" height="7" rx="2"/>
+      <rect x="351" y="356" width="7" height="7" rx="2"/>
+      <rect x="423" y="356" width="7" height="7" rx="2"/>
+      <rect x="486" y="356" width="7" height="7" rx="2"/>
+      <rect x="63" y="365" width="7" height="7" rx="2"/>
+      <rect x="90" y="365" width="7" height="7" rx="2"/>
+      <rect x="144" y="365" width="7" height="7" rx="2"/>
+      <rect x="189" y="365" width="7" height="7" rx="2"/>
+      <rect x="261" y="365" width="7" height="7" rx="2"/>
+      <rect x="315" y="365" width="7" height="7" rx="2"/>
+      <rect x="360" y="365" width="7" height="7" rx="2"/>
+      <rect x="414" y="365" width="7" height="7" rx="2"/>
+      <rect x="450" y="365" width="7" height="7" rx="2"/>
+      <rect x="504" y="365" width="7" height="7" rx="2"/>
+      <rect x="54" y="374" width="7" height="7" rx="2"/>
+      <rect x="126" y="374" width="7" height="7" rx="2"/>
+      <rect x="171" y="374" width="7" height="7" rx="2"/>
+      <rect x="234" y="374" width="7" height="7" rx="2"/>
+      <rect x="279" y="374" width="7" height="7" rx="2"/>
+      <rect x="342" y="374" width="7" height="7" rx="2"/>
+      <rect x="396" y="374" width="7" height="7" rx="2"/>
+      <rect x="432" y="374" width="7" height="7" rx="2"/>
+      <rect x="477" y="374" width="7" height="7" rx="2"/>
+      <rect x="45" y="383" width="7" height="7" rx="2"/>
+      <rect x="108" y="383" width="7" height="7" rx="2"/>
+      <rect x="153" y="383" width="7" height="7" rx="2"/>
+      <rect x="207" y="383" width="7" height="7" rx="2"/>
+      <rect x="261" y="383" width="7" height="7" rx="2"/>
+      <rect x="306" y="383" width="7" height="7" rx="2"/>
+      <rect x="369" y="383" width="7" height="7" rx="2"/>
+      <rect x="423" y="383" width="7" height="7" rx="2"/>
+      <rect x="468" y="383" width="7" height="7" rx="2"/>
+      <rect x="495" y="383" width="7" height="7" rx="2"/>
+      <rect x="72" y="392" width="7" height="7" rx="2"/>
+      <rect x="135" y="392" width="7" height="7" rx="2"/>
+      <rect x="180" y="392" width="7" height="7" rx="2"/>
+      <rect x="225" y="392" width="7" height="7" rx="2"/>
+      <rect x="288" y="392" width="7" height="7" rx="2"/>
+      <rect x="351" y="392" width="7" height="7" rx="2"/>
+      <rect x="396" y="392" width="7" height="7" rx="2"/>
+      <rect x="459" y="392" width="7" height="7" rx="2"/>
+    </g>
+    <g fill="#8fd147">
+      <rect x="45" y="347" width="7" height="7" rx="2"/>
+      <rect x="117" y="347" width="7" height="7" rx="2"/>
+      <rect x="189" y="347" width="7" height="7" rx="2"/>
+      <rect x="261" y="347" width="7" height="7" rx="2"/>
+      <rect x="333" y="347" width="7" height="7" rx="2"/>
+      <rect x="405" y="347" width="7" height="7" rx="2"/>
+      <rect x="477" y="347" width="7" height="7" rx="2"/>
+      <rect x="72" y="356" width="7" height="7" rx="2"/>
+      <rect x="144" y="356" width="7" height="7" rx="2"/>
+      <rect x="216" y="356" width="7" height="7" rx="2"/>
+      <rect x="288" y="356" width="7" height="7" rx="2"/>
+      <rect x="360" y="356" width="7" height="7" rx="2"/>
+      <rect x="432" y="356" width="7" height="7" rx="2"/>
+      <rect x="504" y="356" width="7" height="7" rx="2"/>
+      <rect x="45" y="365" width="7" height="7" rx="2"/>
+      <rect x="117" y="365" width="7" height="7" rx="2"/>
+      <rect x="189" y="365" width="7" height="7" rx="2"/>
+      <rect x="261" y="365" width="7" height="7" rx="2"/>
+      <rect x="333" y="365" width="7" height="7" rx="2"/>
+      <rect x="405" y="365" width="7" height="7" rx="2"/>
+      <rect x="477" y="365" width="7" height="7" rx="2"/>
+      <rect x="72" y="374" width="7" height="7" rx="2"/>
+      <rect x="144" y="374" width="7" height="7" rx="2"/>
+      <rect x="216" y="374" width="7" height="7" rx="2"/>
+      <rect x="288" y="374" width="7" height="7" rx="2"/>
+      <rect x="360" y="374" width="7" height="7" rx="2"/>
+      <rect x="432" y="374" width="7" height="7" rx="2"/>
+      <rect x="504" y="374" width="7" height="7" rx="2"/>
+      <rect x="45" y="383" width="7" height="7" rx="2"/>
+      <rect x="117" y="383" width="7" height="7" rx="2"/>
+      <rect x="189" y="383" width="7" height="7" rx="2"/>
+      <rect x="261" y="383" width="7" height="7" rx="2"/>
+      <rect x="333" y="383" width="7" height="7" rx="2"/>
+      <rect x="405" y="383" width="7" height="7" rx="2"/>
+      <rect x="477" y="383" width="7" height="7" rx="2"/>
+    </g>
+
+    <g transform="translate(393 412)">
+      <text x="0" y="7" fill="#6a6f6a" font-size="9">less</text>
+      <rect x="25" y="1" width="7" height="7" rx="2" fill="#1c201b"/>
+      <rect x="36" y="1" width="7" height="7" rx="2" fill="#354d2d"/>
+      <rect x="47" y="1" width="7" height="7" rx="2" fill="#527a3a"/>
+      <rect x="58" y="1" width="7" height="7" rx="2" fill="#8fd147"/>
+      <text x="73" y="7" fill="#6a6f6a" font-size="9">more</text>
+    </g>
+
+    <line x1="44" y1="445" x2="516" y2="445" stroke="#e8e9e8" stroke-opacity="0.08"/>
+    <g>
+      <text x="44" y="492" fill="#eef0ec" font-size="36" font-weight="400" letter-spacing="-1.2">18 days</text>
+      <text x="44" y="513" fill="#8a8f8c" font-size="13.5">Longest streak</text>
+      <line x1="200" y1="470" x2="200" y2="518" stroke="#e8e9e8" stroke-opacity="0.07"/>
+      <text x="217" y="492" fill="#eef0ec" font-size="36" font-weight="400" letter-spacing="-1.2">12.4M</text>
+      <text x="217" y="513" fill="#8a8f8c" font-size="13.5">Peak day</text>
+      <line x1="365" y1="470" x2="365" y2="518" stroke="#e8e9e8" stroke-opacity="0.07"/>
+      <text x="382" y="492" fill="#eef0ec" font-size="36" font-weight="400" letter-spacing="-1.2">184</text>
+      <text x="382" y="513" fill="#8a8f8c" font-size="13.5">Total sessions</text>
+    </g>
+
+    <text x="44" y="548" fill="#777c77" font-size="9.5" font-weight="500">312 sessions · 1,204 prompts · 92 active days</text>
+    <text x="44" y="570" fill="#5c615c" font-size="8.5">Est. API value at premium benchmark ($3.50/$17.50/$0.35 per M) · Local data only</text>
+    <text x="44" y="594" fill="#4f544f" font-size="8.5">Fictional example for preview purposes</text>
+  </g>
+</svg>

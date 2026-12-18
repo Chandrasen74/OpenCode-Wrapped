@@ -1,0 +1,9 @@
+wrapped-stats.json
+opencode-wrapped.html
+opencode-wrapped.jpg
+opencode-wrapped.png
+refresh.log
+__pycache__/
+*.pyc
+wrapped-shot-*
+*.tmp
