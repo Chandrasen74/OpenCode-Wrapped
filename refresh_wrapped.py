@@ -2,8 +2,8 @@
 """Generate a standalone OpenCode Wrapped card from a local OpenCode database.
 
 The script reads local OpenCode data, writes JSON and HTML next to this file,
-and optionally renders a JPG with a local Chrome or Edge installation.
-Everything is local-only and uses only the Python standard library.
+and optionally renders an image or SVG. Everything is local-only and uses only
+the Python standard library.
 """
 
 from __future__ import annotations
@@ -24,13 +24,17 @@ import tempfile
 import threading
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional, Sequence
+
+from opencode_wrapped import __version__
 
 
 HERE = Path(__file__).resolve().parent
 STATS_PATH = HERE / "wrapped-stats.json"
 HTML_PATH = HERE / "opencode-wrapped.html"
 JPG_PATH = HERE / "opencode-wrapped.jpg"
+PNG_PATH = HERE / "opencode-wrapped.png"
+SVG_PATH = HERE / "opencode-wrapped.svg"
 
 CARD_W = 560
 CARD_H = 680
@@ -38,6 +42,20 @@ SCALE = 3
 CONTENT_W = 472
 DEFAULT_ACCENT = "#8fd147"
 PROGRESS_INTERVAL_SECONDS = 30
+CONFIG_FILENAME = "opencode-wrapped.json"
+CONFIG_DIR_NAME = "opencode-wrapped"
+OUTPUT_FORMATS = ("jpg", "png", "svg", "html")
+
+BROWSERS = [
+    Path(r"C:\Program Files\Google\Chrome\Application\chrome.exe"),
+    Path(r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe"),
+    Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"),
+    Path(r"C:\Program Files\Microsoft\Edge\Application\msedge.exe"),
+    Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
+    Path("/Applications/Chromium.app/Contents/MacOS/Chromium"),
+    Path("/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"),
+    Path("/Applications/Firefox.app/Contents/MacOS/firefox"),
+]
 
 PRICING = {
     "model": "Premium API benchmark",
@@ -58,14 +76,54 @@ class WrappedError(RuntimeError):
     """A clear, user-facing generator error."""
 
 
+class JpgConversionUnavailable(WrappedError):
+    """Raised when no local PNG-to-JPG converter is available."""
+
+
 def parse_year(value: str) -> int:
     try:
         year = int(value)
-    except ValueError as exc:
+    except (TypeError, ValueError) as exc:
         raise argparse.ArgumentTypeError("year must be an integer in YYYY format") from exc
     if not 1 <= year <= 9999:
         raise argparse.ArgumentTypeError("year must be between 1 and 9999")
     return year
+
+
+def parse_years(value: str) -> list[int]:
+    """Parse one year, comma-separated years, or an inclusive year range."""
+    text = str(value).strip()
+    if not text:
+        raise argparse.ArgumentTypeError("year cannot be empty")
+
+    years: list[int] = []
+    for part in (item.strip() for item in text.split(",")):
+        if not part:
+            raise argparse.ArgumentTypeError("year list contains an empty item")
+
+        separator = "-" if "-" in part else ":" if ":" in part else None
+        if separator is None:
+            years.append(parse_year(part))
+            continue
+
+        bounds = part.split(separator)
+        if len(bounds) != 2:
+            raise argparse.ArgumentTypeError(
+                f"invalid year range '{part}'; use START-END or START:END"
+            )
+        start = parse_year(bounds[0].strip())
+        end = parse_year(bounds[1].strip())
+        if start > end:
+            raise argparse.ArgumentTypeError(
+                f"invalid year range '{part}'; the start year must not be after the end year"
+            )
+        years.extend(range(start, end + 1))
+
+    unique: list[int] = []
+    for year in years:
+        if year not in unique:
+            unique.append(year)
+    return unique
 
 
 def parse_accent(value: str) -> str:
@@ -114,11 +172,13 @@ def detect_default_name() -> str:
     return "My"
 
 
-def resolve_name(argument: str | None) -> str:
+def resolve_name(argument: str | None, non_interactive: bool = False) -> str:
     if argument is not None and normalize_name(argument):
         return normalize_name(argument)
 
     default_name = detect_default_name()
+    if non_interactive:
+        return default_name
     try:
         entered = normalize_name(input(f"Name for the card [{default_name}]: "))
     except EOFError:
@@ -126,7 +186,21 @@ def resolve_name(argument: str | None) -> str:
     return entered or default_name
 
 
+def _database_paths_under(root: Path) -> list[Path]:
+    return [
+        root / "opencode" / "opencode.db",
+        root / "OpenCode" / "opencode.db",
+        root / "opencode" / "storage" / "opencode.db",
+    ]
+
+
 def db_candidates() -> list[Path]:
+    """Return database candidates for Windows, macOS, and Linux.
+
+    Explicit environment variables win. Windows application-data paths retain
+    their previous relative order, followed by macOS Application Support and
+    Linux/XDG locations.
+    """
     candidates: list[Path] = []
 
     for env_name in ("OPENCODE_DB", "OPENCODE_DB_PATH"):
@@ -134,29 +208,29 @@ def db_candidates() -> list[Path]:
         if configured:
             candidates.append(Path(os.path.expandvars(configured)).expanduser())
 
-    candidates.append(Path.home() / ".local" / "share" / "opencode" / "opencode.db")
-
     local_app_data = os.environ.get("LOCALAPPDATA", "").strip()
     app_data = os.environ.get("APPDATA", "").strip()
     for root_text in (local_app_data, app_data):
-        if not root_text:
-            continue
-        root = Path(root_text)
-        candidates.extend(
-            [
-                root / "opencode" / "opencode.db",
-                root / "OpenCode" / "opencode.db",
-                root / "opencode" / "storage" / "opencode.db",
-            ]
-        )
+        if root_text:
+            candidates.extend(_database_paths_under(Path(root_text)))
 
+    home = Path.home()
     candidates.extend(
         [
-            Path.home() / ".opencode" / "opencode.db",
-            Path.home() / "AppData" / "Local" / "opencode" / "opencode.db",
-            Path.home() / "AppData" / "Roaming" / "opencode" / "opencode.db",
+            home / ".opencode" / "opencode.db",
+            home / "AppData" / "Local" / "opencode" / "opencode.db",
+            home / "AppData" / "Roaming" / "opencode" / "opencode.db",
         ]
     )
+
+    candidates.extend(
+        _database_paths_under(home / "Library" / "Application Support")
+    )
+
+    xdg_data_home = os.environ.get("XDG_DATA_HOME", "").strip()
+    if xdg_data_home:
+        candidates.extend(_database_paths_under(Path(xdg_data_home)))
+    candidates.extend(_database_paths_under(home / ".local" / "share"))
 
     unique: list[Path] = []
     seen: set[str] = set()
@@ -168,7 +242,7 @@ def db_candidates() -> list[Path]:
     return unique
 
 
-def resolve_db_path(argument: str | None) -> Path:
+def resolve_db_path(argument: str | None, non_interactive: bool = False) -> Path:
     if argument is not None and argument.strip():
         path = Path(os.path.expandvars(argument)).expanduser()
         if not path.exists():
@@ -180,6 +254,12 @@ def resolve_db_path(argument: str | None) -> Path:
     for candidate in db_candidates():
         if candidate.exists() and candidate.is_file():
             return candidate.resolve()
+
+    if non_interactive:
+        raise WrappedError(
+            "No OpenCode database was found and --non-interactive was supplied. "
+            "Use --db to provide the path to opencode.db."
+        )
 
     try:
         entered = input("OpenCode database path: ").strip()
@@ -194,6 +274,119 @@ def resolve_db_path(argument: str | None) -> Path:
     if not path.is_file():
         raise WrappedError(f"Database path is not a file: {path}")
     return path.resolve()
+
+
+def config_candidates(
+    explicit_path: str | Path | None = None,
+    cwd: str | Path | None = None,
+    home: str | Path | None = None,
+) -> list[Path]:
+    if explicit_path is not None:
+        return [Path(os.path.expandvars(str(explicit_path))).expanduser()]
+
+    current_dir = Path(cwd) if cwd is not None else Path.cwd()
+    home_dir = Path(home) if home is not None else Path.home()
+    return [
+        current_dir / CONFIG_FILENAME,
+        home_dir / ".config" / CONFIG_DIR_NAME / CONFIG_FILENAME,
+    ]
+
+
+def _config_error(message: str) -> WrappedError:
+    return WrappedError(f"Invalid configuration: {message}")
+
+
+def validate_config(data: dict[str, Any]) -> dict[str, Any]:
+    allowed = {"name", "db", "accent", "year", "metric3", "output-dir", "format", "pricing"}
+    unknown = sorted(set(data) - allowed)
+    if unknown:
+        raise _config_error(
+            "unknown key(s): " + ", ".join(unknown) + "; supported keys are " + ", ".join(sorted(allowed))
+        )
+
+    normalized: dict[str, Any] = {}
+    for key in ("name", "db", "output-dir"):
+        if key in data:
+            value = data[key]
+            if not isinstance(value, str) or not value.strip():
+                raise _config_error(f"'{key}' must be a non-empty string")
+            normalized[key] = value.strip()
+
+    if "accent" in data:
+        try:
+            normalized["accent"] = parse_accent(str(data["accent"]))
+        except argparse.ArgumentTypeError as exc:
+            raise _config_error(str(exc)) from exc
+
+    if "year" in data:
+        try:
+            normalized["year"] = parse_years(data["year"])
+        except argparse.ArgumentTypeError as exc:
+            raise _config_error(str(exc)) from exc
+
+    if "metric3" in data:
+        value = str(data["metric3"])
+        if value not in METRIC3_LABELS:
+            raise _config_error(
+                f"'metric3' must be one of {', '.join(sorted(METRIC3_LABELS))}"
+            )
+        normalized["metric3"] = value
+
+    if "format" in data:
+        value = str(data["format"]).lower()
+        if value not in OUTPUT_FORMATS:
+            raise _config_error(f"'format' must be one of {', '.join(OUTPUT_FORMATS)}")
+        normalized["format"] = value
+
+    if "pricing" in data:
+        pricing = data["pricing"]
+        if not isinstance(pricing, dict):
+            raise _config_error("'pricing' must be an object")
+        allowed_pricing = {"input_per_m", "output_per_m", "cache_read_per_m"}
+        unknown_pricing = sorted(set(pricing) - allowed_pricing)
+        if unknown_pricing:
+            raise _config_error(
+                "unknown pricing key(s): " + ", ".join(unknown_pricing)
+            )
+        normalized_pricing = dict(PRICING)
+        for key in allowed_pricing:
+            if key not in pricing:
+                continue
+            value = pricing[key]
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
+                raise _config_error(f"'pricing.{key}' must be a non-negative number")
+            normalized_pricing[key] = float(value)
+        normalized["pricing"] = normalized_pricing
+
+    return normalized
+
+
+def load_config(
+    explicit_path: str | Path | None = None,
+    cwd: str | Path | None = None,
+    home: str | Path | None = None,
+) -> dict[str, Any]:
+    """Load the first JSON config found, preferring the working directory."""
+    candidates = config_candidates(explicit_path, cwd=cwd, home=home)
+    for candidate in candidates:
+        if not candidate.exists():
+            if explicit_path is not None:
+                raise WrappedError(f"Configuration file not found: {candidate}")
+            continue
+        if not candidate.is_file():
+            raise WrappedError(f"Configuration path is not a file: {candidate}")
+        try:
+            data = json.loads(candidate.read_text(encoding="utf-8"))
+        except OSError as exc:
+            raise WrappedError(f"Could not read configuration file {candidate}: {exc}") from exc
+        except json.JSONDecodeError as exc:
+            raise WrappedError(
+                f"Configuration file {candidate} is not valid JSON: {exc.msg}"
+            ) from exc
+        if not isinstance(data, dict):
+            raise _config_error(f"{candidate} must contain a JSON object")
+        return validate_config(data)
+    return {}
 
 
 def open_db(path: Path) -> tuple[sqlite3.Connection, Path | None]:
@@ -236,6 +429,22 @@ def close_db(connection: sqlite3.Connection, temp_path: Path | None) -> None:
     finally:
         if temp_path is not None:
             temp_path.unlink(missing_ok=True)
+
+
+def validate_db_schema(connection: sqlite3.Connection) -> None:
+    required = {"session_v2", "session_message"}
+    rows = connection.execute(
+        "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name"
+    ).fetchall()
+    found = {str(row[0]) for row in rows}
+    missing = sorted(required - found)
+    if missing:
+        found_text = ", ".join(sorted(found)) if found else "none"
+        raise WrappedError(
+            "The OpenCode database is missing required table(s): "
+            + ", ".join(missing)
+            + f". Found tables: {found_text}."
+        )
 
 
 def local_date_expression(column: str = "time_created") -> str:
@@ -288,56 +497,103 @@ def query_stats(
     accent: str,
     metric3: str,
     requested_year: int | None,
+    pricing_override: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     cursor = con.cursor()
+    validate_db_schema(con)
     date_expr = local_date_expression()
+    pricing = dict(PRICING if pricing_override is None else pricing_override)
 
     filter_start: dt.date | None = None
     filter_end: dt.date | None = None
     if requested_year is not None:
         filter_start, filter_end = year_bounds(con, requested_year)
 
-    session_where = ""
     message_where = ""
     filter_params: tuple[int, int] = ()
     if filter_start is not None and filter_end is not None:
         filter_params = local_day_epoch_bounds(filter_start, filter_end)
-        session_where = "WHERE time_created >= ? AND time_created < ?"
         message_where = "WHERE time_created >= ? AND time_created < ?"
 
-    token_row = cursor.execute(
-        f"""
-        SELECT
-          COALESCE(SUM(tokens_input), 0),
-          COALESCE(SUM(tokens_output), 0),
-          COALESCE(SUM(tokens_reasoning), 0),
-          COALESCE(SUM(tokens_cache_read), 0),
-          COALESCE(SUM(tokens_cache_write), 0),
-          COALESCE(SUM(cost), 0)
-        FROM session_v2
-        {session_where}
-        """,
-        filter_params,
-    ).fetchone()
-    input_t, output_t, reasoning_t, cache_r, cache_w, actual_cost = token_row
+    if requested_year is None:
+        token_row = cursor.execute(
+            """
+            SELECT
+              COALESCE(SUM(tokens_input), 0),
+              COALESCE(SUM(tokens_output), 0),
+              COALESCE(SUM(tokens_reasoning), 0),
+              COALESCE(SUM(tokens_cache_read), 0),
+              COALESCE(SUM(tokens_cache_write), 0),
+              COALESCE(SUM(cost), 0)
+            FROM session_v2
+            """
+        ).fetchone()
+        input_t, output_t, reasoning_t, cache_r, cache_w, actual_cost = token_row
+        session_row = cursor.execute(
+            """
+            SELECT
+              COALESCE(SUM(CASE WHEN parent_id IS NULL THEN 1 ELSE 0 END), 0),
+              COALESCE(SUM(CASE WHEN parent_id IS NOT NULL THEN 1 ELSE 0 END), 0)
+            FROM session_v2
+            """
+        ).fetchone()
+    else:
+        # Year cards use message timestamps for every metric. A session that
+        # crosses New Year is therefore counted in the year containing its
+        # messages instead of the year in which the session was created.
+        token_row = cursor.execute(
+            """
+            SELECT
+              COALESCE(SUM(CASE WHEN token.key = 'input' THEN token.value ELSE 0 END), 0),
+              COALESCE(SUM(CASE WHEN token.key = 'output' THEN token.value ELSE 0 END), 0),
+              COALESCE(SUM(CASE WHEN token.key = 'reasoning' THEN token.value ELSE 0 END), 0),
+              COALESCE(SUM(CASE
+                WHEN token.key = 'cache' THEN json_extract(token.value, '$.read')
+                ELSE 0
+              END), 0),
+              COALESCE(SUM(CASE
+                WHEN token.key = 'cache' THEN json_extract(token.value, '$.write')
+                ELSE 0
+              END), 0)
+            FROM session_message
+            LEFT JOIN json_each(json_extract(session_message.data, '$.tokens')) AS token
+            WHERE session_message.type = 'assistant'
+              AND session_message.time_created >= ?
+              AND session_message.time_created < ?
+            """,
+            filter_params,
+        ).fetchone()
+        input_t, output_t, reasoning_t, cache_r, cache_w = token_row
+        cost_row = cursor.execute(
+            """
+            SELECT COALESCE(SUM(json_extract(session_message.data, '$.cost')), 0)
+            FROM session_message
+            WHERE session_message.type = 'assistant'
+              AND session_message.time_created >= ?
+              AND session_message.time_created < ?
+            """,
+            filter_params,
+        ).fetchone()
+        actual_cost = cost_row[0] if cost_row else 0
+        session_row = cursor.execute(
+            """
+            SELECT
+              COUNT(DISTINCT CASE WHEN session.parent_id IS NULL THEN message.session_id END),
+              COUNT(DISTINCT CASE WHEN session.parent_id IS NOT NULL THEN message.session_id END)
+            FROM session_message AS message
+            JOIN session_v2 AS session ON session.id = message.session_id
+            WHERE message.time_created >= ? AND message.time_created < ?
+            """,
+            filter_params,
+        ).fetchone()
+
     input_t = int(input_t or 0)
     output_t = int(output_t or 0)
     reasoning_t = int(reasoning_t or 0)
     cache_r = int(cache_r or 0)
     cache_w = int(cache_w or 0)
-    total_all = input_t + output_t + reasoning_t + cache_r
+    total_all = input_t + output_t + reasoning_t + cache_r + cache_w
     total_uncached = input_t + output_t + reasoning_t
-
-    session_row = cursor.execute(
-        f"""
-        SELECT
-          COALESCE(SUM(CASE WHEN parent_id IS NULL THEN 1 ELSE 0 END), 0),
-          COALESCE(SUM(CASE WHEN parent_id IS NOT NULL THEN 1 ELSE 0 END), 0)
-        FROM session_v2
-        {session_where}
-        """,
-        filter_params,
-    ).fetchone()
     top = int(session_row[0] or 0)
     sub = int(session_row[1] or 0)
 
@@ -364,12 +620,16 @@ def query_stats(
     daily_rows = cursor.execute(
         f"""
         SELECT
-          date(session_message.time_created / 1000, 'unixepoch', 'localtime') AS activity_day,
+          {date_expr} AS activity_day,
           COALESCE(SUM(CASE WHEN token.key = 'input' THEN token.value ELSE 0 END), 0),
           COALESCE(SUM(CASE WHEN token.key = 'output' THEN token.value ELSE 0 END), 0),
           COALESCE(SUM(CASE WHEN token.key = 'reasoning' THEN token.value ELSE 0 END), 0),
           COALESCE(SUM(CASE
             WHEN token.key = 'cache' THEN json_extract(token.value, '$.read')
+            ELSE 0
+          END), 0),
+          COALESCE(SUM(CASE
+            WHEN token.key = 'cache' THEN json_extract(token.value, '$.write')
             ELSE 0
           END), 0)
         FROM session_message
@@ -382,16 +642,18 @@ def query_stats(
     ).fetchall()
 
     daily: dict[str, dict[str, int]] = {}
-    for day, i, o, r, c in daily_rows:
+    for day, i, o, r, c, cache_write in daily_rows:
         if not day:
             continue
-        i, o, r, c = int(i or 0), int(o or 0), int(r or 0), int(c or 0)
+        i, o, r = int(i or 0), int(o or 0), int(r or 0)
+        c, cache_write = int(c or 0), int(cache_write or 0)
         daily[day] = {
             "input": i,
             "output": o,
             "reasoning": r,
             "cache": c,
-            "total": i + o + r + c,
+            "cache_write": cache_write,
+            "total": i + o + r + c + cache_write,
         }
 
     if not daily:
@@ -422,7 +684,6 @@ def query_stats(
         longest = max(longest, streak)
         previous = current
 
-    pricing = PRICING
     estimated_value = (
         input_t / 1e6 * pricing["input_per_m"]
         + (output_t + reasoning_t) / 1e6 * pricing["output_per_m"]
@@ -513,11 +774,6 @@ def fmt_usd_precise(value: float) -> str:
     if value < 0:
         return "-$" + f"{abs(value):,.2f}"
     return "$" + f"{value:,.2f}"
-
-
-def fmt_month_day(iso_day: str) -> str:
-    day = dt.date.fromisoformat(iso_day)
-    return f"{day.strftime('%b')} {day.day}"
 
 
 def fmt_date_range(start: dt.date, end: dt.date) -> str:
@@ -989,6 +1245,124 @@ def render_html(stats: dict[str, Any]) -> str:
 """
 
 
+def render_svg(stats: dict[str, Any]) -> str:
+    """Render a self-contained SVG card without requiring a browser."""
+    name = str(stats["name"])
+    accent = str(stats["accent"])
+    metric3 = str(stats["metric3"])
+    start = dt.date.fromisoformat(stats["range"]["start"])
+    end = dt.date.fromisoformat(stats["range"]["end"])
+    heatmap_start = dt.date(start.year, 1, 1)
+    layout = heatmap_layout(heatmap_start.isoformat(), end.isoformat())
+
+    total_display = fmt_tokens(int(stats["tokens"]["total_all"]))
+    peak_display = fmt_tokens(int(stats["peak_day"]["tokens"]))
+    active_days = int(stats["active_days"])
+    streak = int(stats["longest_streak"])
+    metric3_value, metric3_label = metric3_content(metric3, stats)
+    range_label = fmt_date_range(start, end)
+    year_label = str(end.year) if start.year == end.year else f"{start.year}-{end.year}"
+    title_name = possessive(name)
+    title = f"OpenCode Wrapped {year_label}: {title_name} Year"
+
+    accent_rgb = ",".join(str(channel) for channel in hex_to_rgb(accent))
+    level1 = mix_colors("#1c201b", accent, 0.28)
+    level2 = mix_colors("#1c201b", accent, 0.55)
+    level_colors = {0: "#1c201b", 1: level1, 2: level2, 3: accent}
+
+    month_labels: list[str] = []
+    for label in layout["month_labels"]:
+        x = 44 + (int(label["column"]) - 1) * (layout["cell"] + layout["gap"])
+        month_labels.append(
+            f'<text x="{x:.3f}" y="332" fill="#646964" font-size="8">{html.escape(str(label["label"]))}</text>'
+        )
+
+    levels = stats["heatmap_levels"]
+    cells: list[str] = []
+    current = heatmap_start
+    while current <= end:
+        iso_day = current.isoformat()
+        offset = (current - heatmap_start).days
+        column = (offset + layout["weekday_offset"]) // 7 + 1
+        row = current.weekday() + 1
+        x = 44 + (column - 1) * (layout["cell"] + layout["gap"])
+        y = 338 + (row - 1) * (layout["cell"] + layout["gap"])
+        level = int(levels.get(iso_day, 0))
+        cells.append(
+            f'<rect x="{x:.3f}" y="{y:.3f}" width="{layout["cell"]:.3f}" '
+            f'height="{layout["cell"]:.3f}" rx="2" fill="{level_colors[level]}"/>'
+        )
+        current += dt.timedelta(days=1)
+
+    pricing = stats["pricing"]
+    pricing_text = (
+        f"Est. API value at premium benchmark (${pricing['input_per_m']:.2f}/"
+        f"${pricing['output_per_m']:.2f}/${pricing['cache_read_per_m']:.2f} per M)"
+    )
+
+    escaped_title = html.escape(title)
+    escaped_name = html.escape(title_name)
+    escaped_range = html.escape(range_label)
+    escaped_metric_value = html.escape(metric3_value)
+    escaped_metric_label = html.escape(metric3_label)
+
+    return f"""<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="560" height="680" viewBox="0 0 560 680" role="img" aria-labelledby="title desc">
+  <title id="title">{escaped_title}</title>
+  <desc id="desc">{escaped_title}. {active_days} active days, {fmt_tokens(int(stats['tokens']['total_all']))} tokens.</desc>
+  <defs>
+    <radialGradient id="top-glow" cx="100%" cy="0%" r="55%">
+      <stop offset="0%" stop-color="{accent}" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="{accent}" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="bottom-glow" cx="0%" cy="100%" r="55%">
+      <stop offset="0%" stop-color="{accent}" stop-opacity="0.07"/>
+      <stop offset="100%" stop-color="{accent}" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="560" height="680" fill="#0c0d0c"/>
+  <rect width="560" height="680" fill="url(#top-glow)"/>
+  <rect width="560" height="680" fill="url(#bottom-glow)"/>
+  <line x1="0" y1="0.5" x2="560" y2="0.5" stroke="#e8e9e8" stroke-opacity="0.12"/>
+  <g font-family="Segoe UI, Arial, sans-serif">
+    <circle cx="47" cy="50" r="2.5" fill="{accent}"/>
+    <text x="58" y="54" fill="#7d827d" font-size="10.5" font-weight="500" letter-spacing="1.7">OPENCODE WRAPPED · {html.escape(year_label)}</text>
+    <text x="44" y="101" fill="#e6e8e4" font-size="31" font-weight="500" letter-spacing="-0.8">{escaped_name}</text>
+    <text x="44" y="134" fill="#e6e8e4" font-size="31" font-weight="500" letter-spacing="-0.8">year in OpenCode</text>
+    <text x="38" y="238" fill="#f0f2ee" font-size="122" font-weight="300" letter-spacing="-6.7">{html.escape(total_display)}</text>
+    <text x="44" y="273" fill="#b9beb9" font-size="34" font-weight="400">tokens</text>
+    <text x="44" y="313" fill="#767b76" font-size="10" font-weight="500" letter-spacing="1.4">ACTIVITY</text>
+    <text x="303" y="313" fill="#626761" font-size="9.5">{escaped_range}</text>
+    <text x="516" y="313" fill="#8a8f8c" font-size="9.5" text-anchor="end">{active_days} ACTIVE DAYS</text>
+    <g>{''.join(month_labels)}</g>
+    <g>{''.join(cells)}</g>
+    <g transform="translate(393 412)">
+      <text x="0" y="7" fill="#6a6f6a" font-size="9">less</text>
+      <rect x="25" y="1" width="7" height="7" rx="2" fill="#1c201b"/>
+      <rect x="36" y="1" width="7" height="7" rx="2" fill="{level1}"/>
+      <rect x="47" y="1" width="7" height="7" rx="2" fill="{level2}"/>
+      <rect x="58" y="1" width="7" height="7" rx="2" fill="{accent}"/>
+      <text x="73" y="7" fill="#6a6f6a" font-size="9">more</text>
+    </g>
+    <line x1="44" y1="445" x2="516" y2="445" stroke="#e8e9e8" stroke-opacity="0.08"/>
+    <g>
+      <text x="44" y="492" fill="#eef0ec" font-size="36" font-weight="400" letter-spacing="-1.2">{streak} days</text>
+      <text x="44" y="513" fill="#8a8f8c" font-size="13.5">Longest streak</text>
+      <line x1="200" y1="470" x2="200" y2="518" stroke="#e8e9e8" stroke-opacity="0.07"/>
+      <text x="217" y="492" fill="#eef0ec" font-size="36" font-weight="400" letter-spacing="-1.2">{html.escape(peak_display)}</text>
+      <text x="217" y="513" fill="#8a8f8c" font-size="13.5">Peak day</text>
+      <line x1="365" y1="470" x2="365" y2="518" stroke="#e8e9e8" stroke-opacity="0.07"/>
+      <text x="382" y="492" fill="#eef0ec" font-size="36" font-weight="400" letter-spacing="-1.2">{escaped_metric_value}</text>
+      <text x="382" y="513" fill="#8a8f8c" font-size="13.5">{escaped_metric_label}</text>
+    </g>
+    <text x="44" y="548" fill="#777c77" font-size="9.5" font-weight="500">{stats['sessions']['total']:,} sessions · {stats['prompts']:,} prompts · {active_days:,} active days</text>
+    <text x="44" y="570" fill="#5c615c" font-size="8.5">{html.escape(pricing_text)} · Local data only</text>
+    <text x="44" y="594" fill="#4f544f" font-size="8.5">Generated locally from OpenCode data</text>
+  </g>
+</svg>
+"""
+
+
 def assert_standalone_html(document: str) -> None:
     forbidden = [
         (r"https?://", "external URL"),
@@ -1000,6 +1374,18 @@ def assert_standalone_html(document: str) -> None:
     for pattern, description in forbidden:
         if re.search(pattern, document, flags=re.IGNORECASE):
             raise WrappedError(f"Generated HTML contains a forbidden {description}")
+
+
+def assert_standalone_svg(document: str) -> None:
+    forbidden = [
+        (r"https?://(?!www\.w3\.org/2000/svg)", "external URL"),
+        (r"\b(?:src|href)\s*=", "external source or link attribute"),
+        (r"<image\b", "external image element"),
+        (r"<script\b", "script element"),
+    ]
+    for pattern, description in forbidden:
+        if re.search(pattern, document, flags=re.IGNORECASE):
+            raise WrappedError(f"Generated SVG contains a forbidden {description}")
 
 
 def write_atomic(path: Path, content: str, encoding: str = "utf-8") -> None:
@@ -1027,7 +1413,9 @@ def write_atomic(path: Path, content: str, encoding: str = "utf-8") -> None:
 
 
 def browser_candidates() -> list[Path]:
-    candidates: list[Path] = []
+    """Return installed Chrome, Chromium, Edge, or Firefox executables."""
+    candidates: list[Path] = list(BROWSERS)
+
     program_files = [
         os.environ.get("PROGRAMFILES", ""),
         os.environ.get("PROGRAMFILES(X86)", ""),
@@ -1054,7 +1442,32 @@ def browser_candidates() -> list[Path]:
             ]
         )
 
-    for command in ("chrome.exe", "chrome", "msedge.exe", "msedge", "chromium.exe"):
+    home = Path.home()
+    candidates.extend(
+        [
+            home / "Applications" / "Google Chrome.app" / "Contents" / "MacOS" / "Google Chrome",
+            home / "Applications" / "Chromium.app" / "Contents" / "MacOS" / "Chromium",
+            home / "Applications" / "Microsoft Edge.app" / "Contents" / "MacOS" / "Microsoft Edge",
+            home / "Applications" / "Firefox.app" / "Contents" / "MacOS" / "firefox",
+        ]
+    )
+
+    browser_commands = (
+        "chrome.exe",
+        "chrome",
+        "msedge.exe",
+        "msedge",
+        "chromium.exe",
+        "chromium",
+        "chromium-browser",
+        "google-chrome",
+        "google-chrome-stable",
+        "microsoft-edge",
+        "microsoft-edge-stable",
+        "firefox.exe",
+        "firefox",
+    )
+    for command in browser_commands:
         located = shutil.which(command)
         if located:
             candidates.append(Path(located))
@@ -1069,6 +1482,19 @@ def browser_candidates() -> list[Path]:
         if candidate.is_file():
             unique.append(candidate)
     return unique
+
+
+def browser_search_summary() -> str:
+    return (
+        "Windows: Program Files and Program Files (x86) Chrome/Edge paths, "
+        "%LOCALAPPDATA% Chrome/Edge paths, and chrome.exe/msedge.exe/firefox.exe on PATH\n"
+        "  macOS: /Applications and ~/Applications Chrome, Chromium, Edge, and Firefox "
+        "application bundles\n"
+        "  Linux/PATH: google-chrome, google-chrome-stable, chromium, chromium-browser, "
+        "microsoft-edge, microsoft-edge-stable, and firefox\n"
+        "  Cross-platform PATH: chrome, chrome.exe, msedge, msedge.exe, chromium, "
+        "chromium.exe, and firefox.exe"
+    )
 
 
 def find_browser() -> Path | None:
@@ -1090,30 +1516,79 @@ def verify_png(png_path: Path) -> tuple[int, int]:
     return width, height
 
 
+def _inject_css_before_head_end(source: str, css: str) -> str:
+    """Insert CSS into the last style block before the closing head tag."""
+    head_match = re.search(r"</head\s*>", source, flags=re.IGNORECASE)
+    if head_match is None:
+        raise WrappedError("Generated HTML does not contain a closing </head> tag")
+
+    style_matches = list(
+        re.finditer(r"</style\s*>", source[: head_match.start()], flags=re.IGNORECASE)
+    )
+    if not style_matches:
+        raise WrappedError(
+            "Generated HTML does not contain a closing </style> tag before </head>"
+        )
+
+    style_end = style_matches[-1]
+    return (
+        source[: style_end.start()]
+        + f"    {css}\n  "
+        + source[style_end.start() :]
+    )
+
+
 def screenshot(browser: Path, html_path: Path, png_path: Path) -> None:
     uri = html_path.resolve().as_uri()
-    with tempfile.TemporaryDirectory(prefix="opencode-wrapped-shot-") as profile_dir:
-        command = [
-            str(browser),
-            "--headless=new",
-            "--disable-gpu",
-            "--hide-scrollbars",
-            "--no-first-run",
-            "--no-default-browser-check",
-            "--disable-extensions",
-            "--disable-background-networking",
-            "--disable-component-update",
-            "--disable-default-apps",
-            "--disable-sync",
-            "--no-service-autorun",
-            "--run-all-compositor-stages-before-draw",
-            "--virtual-time-budget=1000",
-            f"--user-data-dir={profile_dir}",
-            f"--window-size={CARD_W},{CARD_H}",
-            f"--force-device-scale-factor={SCALE}",
-            f"--screenshot={png_path}",
-            uri,
-        ]
+    is_firefox = "firefox" in browser.name.lower()
+    with tempfile.TemporaryDirectory(prefix="opencode-wrapped-shot-") as temp_dir:
+        temp_path = Path(temp_dir)
+        profile_dir = temp_path / "profile"
+        profile_dir.mkdir()
+        if is_firefox:
+            source = html_path.read_text(encoding="utf-8")
+            scale_css = (
+                f"html, body {{ width: {CARD_W * SCALE}px; height: {CARD_H * SCALE}px; }}"
+                f".card {{ transform: scale({SCALE}); transform-origin: top left; }}"
+            )
+            browser_html = temp_path / "opencode-wrapped-firefox.html"
+            browser_html.write_text(
+                _inject_css_before_head_end(source, scale_css),
+                encoding="utf-8",
+            )
+            browser_uri = browser_html.resolve().as_uri()
+            command = [
+                str(browser),
+                "--headless",
+                "--screenshot",
+                str(png_path),
+                "--window-size",
+                f"{CARD_W * SCALE},{CARD_H * SCALE}",
+                f"--profile={profile_dir}",
+                browser_uri,
+            ]
+        else:
+            command = [
+                str(browser),
+                "--headless=new",
+                "--disable-gpu",
+                "--hide-scrollbars",
+                "--no-first-run",
+                "--no-default-browser-check",
+                "--disable-extensions",
+                "--disable-background-networking",
+                "--disable-component-update",
+                "--disable-default-apps",
+                "--disable-sync",
+                "--no-service-autorun",
+                "--run-all-compositor-stages-before-draw",
+                "--virtual-time-budget=1000",
+                f"--user-data-dir={profile_dir}",
+                f"--window-size={CARD_W},{CARD_H}",
+                f"--force-device-scale-factor={SCALE}",
+                f"--screenshot={png_path}",
+                uri,
+            ]
         try:
             result = subprocess.run(
                 command,
@@ -1137,11 +1612,11 @@ def screenshot(browser: Path, html_path: Path, png_path: Path) -> None:
             raise WrappedError(f"Browser did not create a valid screenshot: {details}")
 
 
-def convert_png_to_jpg(png_path: Path, jpg_path: Path) -> None:
-    powershell = shutil.which("powershell.exe") or shutil.which("pwsh")
-    if not powershell:
-        raise WrappedError("PowerShell was not found, so the PNG screenshot cannot be converted to JPG")
-
+def _convert_with_powershell(
+    powershell: str,
+    png_path: Path,
+    jpg_path: Path,
+) -> None:
     script = r"""
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
@@ -1214,8 +1689,71 @@ finally {
     if result.returncode != 0:
         details = (result.stderr or result.stdout or "No PowerShell error output").strip()
         raise WrappedError(f"PNG to JPG conversion failed: {details}")
+
+
+def _convert_with_command(command: list[str], label: str) -> None:
+    try:
+        result = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=120,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise WrappedError(f"{label} image conversion timed out after 120 seconds") from exc
+    except OSError as exc:
+        raise WrappedError(f"Could not start {label} for image conversion: {exc}") from exc
+    if result.returncode != 0:
+        details = (result.stderr or result.stdout or "No converter error output").strip()
+        raise WrappedError(f"PNG to JPG conversion failed with {label}: {details}")
+
+
+def jpg_conversion_available() -> bool:
+    if os.name == "nt" and (shutil.which("powershell.exe") or shutil.which("pwsh")):
+        return True
+    if sys.platform == "darwin" and shutil.which("sips"):
+        return True
+    return bool(
+        shutil.which("magick")
+        or shutil.which("convert")
+        or shutil.which("ffmpeg")
+    )
+
+
+def convert_png_to_jpg(png_path: Path, jpg_path: Path) -> None:
+    powershell = shutil.which("powershell.exe") or shutil.which("pwsh")
+    if os.name == "nt" and powershell:
+        _convert_with_powershell(powershell, png_path, jpg_path)
+    else:
+        sips = shutil.which("sips")
+        magick = shutil.which("magick")
+        convert = shutil.which("convert")
+        ffmpeg = shutil.which("ffmpeg")
+        if sips and sys.platform == "darwin":
+            _convert_with_command(
+                [sips, "-s", "format", "jpeg", str(png_path), "--out", str(jpg_path)],
+                "sips",
+            )
+        elif magick:
+            _convert_with_command([magick, str(png_path), str(jpg_path)], "ImageMagick")
+        elif convert:
+            _convert_with_command([convert, str(png_path), str(jpg_path)], "ImageMagick")
+        elif ffmpeg:
+            _convert_with_command(
+                [ffmpeg, "-y", "-loglevel", "error", "-i", str(png_path), str(jpg_path)],
+                "FFmpeg",
+            )
+        else:
+            raise JpgConversionUnavailable(
+                "No PNG-to-JPG converter was found. Install ImageMagick or FFmpeg, "
+                "or use --format png/svg."
+            )
+
     if not jpg_path.exists() or jpg_path.stat().st_size < 1000:
-        raise WrappedError("PowerShell completed but did not create a valid JPG")
+        raise WrappedError("The image converter completed but did not create a valid JPG")
 
 
 def verify_jpg(jpg_path: Path, expected: tuple[int, int]) -> None:
@@ -1268,6 +1806,27 @@ def verify_jpg(jpg_path: Path, expected: tuple[int, int]) -> None:
     raise WrappedError("Could not read JPG dimensions from the converted image")
 
 
+def render_png(browser: Path, html_path: Path, png_path: Path) -> tuple[int, int]:
+    """Render to a sibling temporary file and atomically replace the PNG."""
+    png_path.parent.mkdir(parents=True, exist_ok=True)
+    temp_handle = tempfile.NamedTemporaryFile(
+        dir=png_path.parent,
+        prefix=f".{png_path.name}.",
+        suffix=".tmp.png",
+        delete=False,
+    )
+    temp_png = Path(temp_handle.name)
+    temp_handle.close()
+    temp_png.unlink(missing_ok=True)
+    try:
+        screenshot(browser, html_path, temp_png)
+        dimensions = verify_png(temp_png)
+        os.replace(temp_png, png_path)
+        return dimensions
+    finally:
+        temp_png.unlink(missing_ok=True)
+
+
 def render_jpg(browser: Path, html_path: Path, jpg_path: Path) -> tuple[int, int]:
     jpg_path.parent.mkdir(parents=True, exist_ok=True)
     temp_handle = tempfile.NamedTemporaryFile(
@@ -1311,30 +1870,105 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Generate a local, standalone OpenCode Wrapped card."
     )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=__version__,
+        help="Show the installed version and exit",
+    )
     parser.add_argument("--name", help="Display name for the card")
     parser.add_argument("--db", help="Path to opencode.db")
     parser.add_argument(
         "--accent",
         type=parse_accent,
-        default=DEFAULT_ACCENT,
         help=f"Accent color in hex format (default: {DEFAULT_ACCENT})",
     )
     parser.add_argument(
-        "--year", type=parse_year, help="Limit statistics and the heatmap to one calendar year"
+        "--year",
+        type=parse_years,
+        metavar="YEARS",
+        help=(
+            "Limit statistics to one year, comma-separated years, or an inclusive range "
+            "such as 2024-2026 (default: all available activity)"
+        ),
     )
     parser.add_argument(
         "--metric3",
         choices=sorted(METRIC3_LABELS),
-        default="cost",
         help="Third metric card: cost, sessions, prompts, or messages (default: cost)",
     )
     parser.add_argument(
-        "--no-image", action="store_true", help="Write JSON and HTML only, without rendering a JPG"
+        "--output-dir",
+        type=Path,
+        help="Directory for generated files (default: next to the script)",
     )
     parser.add_argument(
-        "--open", dest="open_result", action="store_true", help="Open the JPG or HTML when finished"
+        "--format",
+        choices=OUTPUT_FORMATS,
+        help="Visual output format: jpg, png, svg, or html (default: jpg)",
+    )
+    parser.add_argument(
+        "--config",
+        type=Path,
+        help="Path to a JSON config file (default: search opencode-wrapped.json)",
+    )
+    parser.add_argument(
+        "--no-image",
+        action="store_true",
+        help="Write JSON and HTML only, without browser-rendered JPG/PNG output",
+    )
+    parser.add_argument(
+        "--non-interactive",
+        action="store_true",
+        help="Fail instead of prompting for a missing name or database path",
+    )
+    parser.add_argument(
+        "--open",
+        dest="open_result",
+        action="store_true",
+        help="Open the generated image, SVG, or HTML when finished",
     )
     return parser
+
+
+def resolve_settings(
+    args: argparse.Namespace,
+    config: dict[str, Any],
+) -> dict[str, Any]:
+    """Merge JSON config with command-line values. CLI values take precedence."""
+    accent_value = args.accent if args.accent is not None else config.get("accent", DEFAULT_ACCENT)
+    metric3_value = args.metric3 if args.metric3 is not None else config.get("metric3", "cost")
+    format_value = args.format if args.format is not None else config.get("format", "jpg")
+    output_dir_value = (
+        args.output_dir if args.output_dir is not None else config.get("output-dir", HERE)
+    )
+    years_value = args.year if args.year is not None else config.get("year")
+
+    return {
+        "name": args.name if args.name is not None else config.get("name"),
+        "db": args.db if args.db is not None else config.get("db"),
+        "accent": parse_accent(str(accent_value)),
+        "metric3": str(metric3_value),
+        "years": list(years_value) if years_value is not None else None,
+        "output_dir": Path(os.path.expandvars(str(output_dir_value))).expanduser(),
+        "format": str(format_value).lower(),
+        "pricing": dict(config.get("pricing", PRICING)),
+    }
+
+
+def output_paths(
+    output_dir: Path,
+    year: int | None = None,
+    multiple_years: bool = False,
+) -> dict[str, Path]:
+    suffix = f"-{year}" if multiple_years and year is not None else ""
+    return {
+        "stats": output_dir / f"wrapped-stats{suffix}.json",
+        "html": output_dir / f"opencode-wrapped{suffix}.html",
+        "jpg": output_dir / f"opencode-wrapped{suffix}.jpg",
+        "png": output_dir / f"opencode-wrapped{suffix}.png",
+        "svg": output_dir / f"opencode-wrapped{suffix}.svg",
+    }
 
 
 def print_summary(stats: dict[str, Any], saved_paths: list[Path]) -> None:
@@ -1354,10 +1988,20 @@ def print_summary(stats: dict[str, Any], saved_paths: list[Path]) -> None:
         print(f"  {path}")
 
 
-def main() -> int:
-    args = build_parser().parse_args()
-    name = resolve_name(args.name)
-    db_path = resolve_db_path(args.db)
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    args = build_parser().parse_args(argv)
+    config = load_config(args.config)
+    settings = resolve_settings(args, config)
+    name = resolve_name(settings["name"], non_interactive=args.non_interactive)
+    db_path = resolve_db_path(settings["db"], non_interactive=args.non_interactive)
+
+    output_dir = Path(settings["output_dir"])
+    output_dir.mkdir(parents=True, exist_ok=True)
+    requested_years: list[int | None] = (
+        list(settings["years"]) if settings["years"] is not None else [None]
+    )
+    multiple_years = len(requested_years) > 1
+    output_format = str(settings["format"])
 
     print(
         "Reading local OpenCode activity. Large databases may take several minutes...",
@@ -1378,15 +2022,84 @@ def main() -> int:
     progress_thread.start()
     connection: sqlite3.Connection | None = None
     temp_db: Path | None = None
+    open_target: Path | None = None
     try:
         connection, temp_db = open_db(db_path)
-        stats = query_stats(
-            connection,
-            name=name,
-            accent=args.accent,
-            metric3=args.metric3,
-            requested_year=args.year,
-        )
+        for requested_year in requested_years:
+            stats = query_stats(
+                connection,
+                name=name,
+                accent=settings["accent"],
+                metric3=settings["metric3"],
+                requested_year=requested_year,
+                pricing_override=settings["pricing"],
+            )
+            paths = output_paths(output_dir, requested_year, multiple_years)
+
+            document = render_html(stats)
+            assert_standalone_html(document)
+            write_atomic(
+                paths["stats"],
+                json.dumps(stats, indent=2, ensure_ascii=False) + "\n",
+            )
+            write_atomic(paths["html"], document)
+            saved_paths = [paths["stats"], paths["html"]]
+
+            if output_format == "svg":
+                svg_document = render_svg(stats)
+                assert_standalone_svg(svg_document)
+                write_atomic(paths["svg"], svg_document)
+                saved_paths.append(paths["svg"])
+                if open_target is None:
+                    open_target = paths["svg"]
+
+            if output_format in {"jpg", "png"} and not args.no_image:
+                browser = find_browser()
+                if browser is None:
+                    print(
+                        "Warning: no Chrome, Chromium, Edge, or Firefox browser was found. "
+                        "JSON and HTML were written, but image rendering was skipped.\n"
+                        "Locations tried:\n  " + browser_search_summary(),
+                        file=sys.stderr,
+                    )
+                elif output_format == "jpg" and not jpg_conversion_available():
+                    print(
+                        "Warning: no PNG-to-JPG converter was found. Writing PNG instead. "
+                        "Install ImageMagick or FFmpeg, or use --format png/svg.",
+                        file=sys.stderr,
+                    )
+                    dimensions = render_png(browser, paths["html"], paths["png"])
+                    saved_paths.append(paths["png"])
+                    if open_target is None:
+                        open_target = paths["png"]
+                    print(
+                        f"Wrote {paths['png'].name} ({dimensions[0]}x{dimensions[1]}, "
+                        f"{paths['png'].stat().st_size:,} bytes)."
+                    )
+                elif output_format == "jpg":
+                    dimensions = render_jpg(browser, paths["html"], paths["jpg"])
+                    saved_paths.append(paths["jpg"])
+                    if open_target is None:
+                        open_target = paths["jpg"]
+                    print(
+                        f"Wrote {paths['jpg'].name} ({dimensions[0]}x{dimensions[1]}, "
+                        f"{paths['jpg'].stat().st_size:,} bytes)."
+                    )
+                else:
+                    dimensions = render_png(browser, paths["html"], paths["png"])
+                    saved_paths.append(paths["png"])
+                    if open_target is None:
+                        open_target = paths["png"]
+                    print(
+                        f"Wrote {paths['png'].name} ({dimensions[0]}x{dimensions[1]}, "
+                        f"{paths['png'].stat().st_size:,} bytes)."
+                    )
+            elif output_format in {"jpg", "png"} and args.no_image:
+                print("Image rendering skipped because --no-image was supplied.")
+
+            if open_target is None:
+                open_target = paths["html"]
+            print_summary(stats, saved_paths)
     finally:
         try:
             if connection is not None:
@@ -1399,45 +2112,21 @@ def main() -> int:
         flush=True,
     )
 
-    document = render_html(stats)
-    assert_standalone_html(document)
-    write_atomic(STATS_PATH, json.dumps(stats, indent=2, ensure_ascii=False) + "\n")
-    write_atomic(HTML_PATH, document)
-
-    saved_paths = [STATS_PATH, HTML_PATH]
-    image_ready = False
-    if args.no_image:
-        print("Image rendering skipped because --no-image was supplied.")
-    else:
-        browser = find_browser()
-        if browser is None:
-            print(
-                "Warning: no Chrome or Edge browser was found. JSON and HTML were written, "
-                "but image rendering was skipped.",
-                file=sys.stderr,
-            )
-        else:
-            dimensions = render_jpg(browser, HTML_PATH, JPG_PATH)
-            saved_paths.append(JPG_PATH)
-            image_ready = True
-            print(
-                f"Wrote {JPG_PATH.name} ({dimensions[0]}x{dimensions[1]}, "
-                f"{JPG_PATH.stat().st_size:,} bytes)."
-            )
-
-    print_summary(stats, saved_paths)
-
-    if args.open_result:
-        open_result(JPG_PATH if image_ready else HTML_PATH)
+    if args.open_result and open_target is not None:
+        open_result(open_target)
     return 0
 
 
-if __name__ == "__main__":
+def cli(argv: Optional[Sequence[str]] = None) -> int:
     try:
-        raise SystemExit(main())
+        return main(argv)
     except KeyboardInterrupt:
         print("\nCancelled.", file=sys.stderr)
-        raise SystemExit(130)
+        return 130
     except (WrappedError, sqlite3.Error, OSError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
-        raise SystemExit(1)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(cli())

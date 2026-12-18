@@ -199,7 +199,7 @@
       <text x="382" y="513" fill="#8a8f8c" font-size="13.5">Total sessions</text>
     </g>
 
-    <text x="44" y="548" fill="#777c77" font-size="9.5" font-weight="500">312 sessions · 1,204 prompts · 92 active days</text>
+    <text x="44" y="548" fill="#777c77" font-size="9.5" font-weight="500">184 sessions · 1,204 prompts · 92 active days</text>
     <text x="44" y="570" fill="#5c615c" font-size="8.5">Est. API value at premium benchmark ($3.50/$17.50/$0.35 per M) · Local data only</text>
     <text x="44" y="594" fill="#4f544f" font-size="8.5">Fictional example for preview purposes</text>
   </g>
